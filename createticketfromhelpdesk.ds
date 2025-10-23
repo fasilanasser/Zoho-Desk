@@ -1,0 +1,64 @@
+ticketId = input.ticketId.toLong();
+ticketDetails = zoho.desk.getRecordById(yourorg_id,"Tickets",ticketId);
+// Get necessary fields
+status = ticketDetails.get("status");
+salesInquiryScope = ticketDetails.get("cf").get("cf_sales_inquiry_scope");
+originalSubject = ticketDetails.get("subject");
+originalDescription = ticketDetails.get("description");
+ticketNumber = ticketDetails.get("ticketNumber");
+// Determine classification based on scope
+classification = "";
+if(salesInquiryScope == "Design and Approval Only")
+{
+	classification = "Estimation - Design and Approvals";
+}
+else if(salesInquiryScope == "Project Works Only" || salesInquiryScope == "Design and Approval and Project Works")
+{
+	classification = "Estimation - Project";
+}
+else if(salesInquiryScope == "FM")
+{
+	classification = "Estimation - FM";
+}
+// Proceed only if status is "Closed - Sales Inquiry"
+if(status == "Closed - Sales Inquiry")
+{
+	subject = "";
+	if(classification == "Estimation - Design and Approvals")
+	{
+		subject = "Estimation (Tasreeh): " + originalSubject;
+	}
+	else if(classification == "Estimation - Project")
+	{
+		subject = "Estimation (Taslleeh): " + originalSubject;
+	}
+	else if(classification == "Estimation - FM")
+	{
+		subject = "Estimation (FM): " + originalSubject;
+	}
+	else
+	{
+		subject = "Estimation: " + originalSubject;
+	}
+	// Prepare the ticket map for creation
+	EstTicketMap = Map();
+	EstTicketMap.put("subject",subject);
+	EstTicketMap.put("departmentId","insertdepartmentid");
+	// Estimation department ID
+	EstTicketMap.put("contactId",ticketDetails.get("contactId"));
+	EstTicketMap.put("accountId",ticketDetails.get("accountId"));
+	EstTicketMap.put("classification",classification);
+	// Pass classification here
+	if(originalDescription != null && originalDescription != "")
+	{
+		EstTicketMap.put("description",originalDescription);
+	}
+	else
+	{
+		EstTicketMap.put("description","This ticket was automatically created after the Helpdesk ticket (" + ticketNumber + ") was closed. Please follow up with the contact.");
+	}
+	EstTicketMap.put("priority","High");
+	EstTicketMap.put("status","Open");
+	// Create the ticket in the Estimation department
+	createResp = zoho.desk.create(yourorg_id,"Tickets",EstTicketMap,"connectionlinkname");
+}

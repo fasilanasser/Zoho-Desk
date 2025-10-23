@@ -1,0 +1,92 @@
+{
+ticketId = input.ticketId.toLong();
+ticketDetails = zoho.desk.getRecordById(yourorg_id,"Tickets",ticketId);
+// Correct way to access custom field value
+transferTo = ticketDetails.get("cf").get("cf_transferred_to");
+originalSubject = ticketDetails.get("subject");
+originalDescription = ticketDetails.get("description");
+ticketNumber = ticketDetails.get("ticketNumber");
+status = ticketDetails.get("status");
+info "Transfer To: " + transferTo;
+info "Ticket Status: " + status;
+// Department name to ID map
+departmentMap = Map();
+departmentMap.put("HR Department","insertdepartmentid");
+departmentMap.put("PRO Department","insertdepartmentid");
+departmentMap.put("IT Department","insertdepartmentid");
+departmentMap.put("Marketing Department","insertdepartmentid");
+departmentMap.put("Finance Department","insertdepartmentid");
+departmentMap.put("Business Development Department","insertdepartmentid");
+departmentMap.put("FM Department","insertdepartmentid");
+departmentMap.put("Procurement Department","insertdepartmentid");
+// Only create ticket if status and department are valid
+if(status == "Closed - Transferred to Other Department" && departmentMap.containsKey(transferTo))
+{
+	subject = "Transferred | " + originalSubject;
+	// Default
+	// Customize subject per department
+	if(transferTo == "HR Department")
+	{
+		subject = "HR- " + originalSubject;
+	}
+	else if(transferTo == "PRO Department")
+	{
+		subject = "PRO- " + originalSubject;
+	}
+	else if(transferTo == "IT Department")
+	{
+		subject = "IT- " + originalSubject;
+	}
+	else if(transferTo == "Marketing Department")
+	{
+		subject = "Marketing- " + originalSubject;
+	}
+	else if(transferTo == "Finance Department")
+	{
+		subject = "Finance- " + originalSubject;
+	}
+	else if(transferTo == "Business Development Department")
+	{
+		subject = "Business- " + originalSubject;
+	}
+	else if(transferTo == "FM Department")
+	{
+		subject = "FM- " + originalSubject;
+	}
+	else if(transferTo == "Procurement Department")
+	{
+		subject = "Procurement- " + originalSubject;
+	}
+	// Create the new ticket
+	newTicket = Map();
+	newTicket.put("subject",subject);
+	newTicket.put("departmentId",departmentMap.get(transferTo));
+	newTicket.put("contactId",ticketDetails.get("contactId"));
+	newTicket.put("accountId",ticketDetails.get("accountId"));
+	// newTicket.put("description", "This ticket was auto-transferred from Helpdesk Ticket (" + ticketNumber + "). Please follow up accordingly.");
+	originalDescription = ticketDetails.get("description_html");
+	if(originalDescription != null && originalDescription != "")
+	{
+		newTicket.put("description",originalDescription);
+	}
+	else
+	{
+		newTicket.put("description","This ticket was automatically created after the Helpdesk ticket (" + ticketNumber + ") was closed. Please follow up with the contact.");
+	}
+	newTicket.put("priority","High");
+	newTicket.put("status","Open");
+	createResp = zoho.desk.create(yourorg_id,"Tickets",newTicket,"connectionlinkname");
+	//if(createResp.get("id") != null)
+	//{
+	//  info "New Ticket Created Successfully: " + createResp.get("id");
+	//}
+	//lse
+	//{
+	//  info "Ticket Creation Failed: " + createResp.toString();
+	//}
+	//}
+	//else
+	//{
+	//  info "No action taken. Status: " + status + " | Transfer To: " + transferTo;
+	//}
+}

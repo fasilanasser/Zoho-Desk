@@ -1,0 +1,84 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+orgId = "yourorg_id";
+// replace with your Org ID
+// Fetch ticket details
+ticketDetails = zoho.desk.getRecordById(orgId,"Tickets",ticketId,"connectionlinkname");
+// ----------------------
+// Process Department Field
+// ----------------------
+deptValue = "";
+if(ticketDetails != null && ticketDetails.containsKey("cf"))
+{
+	deptValue = ticketDetails.get("cf").get("cf_department_zpeople");
+}
+deptResult = "";
+if(deptValue != null && deptValue != "")
+{
+	deptResult = deptValue.substring(0,if(deptValue.length() >= 18,18,deptValue.length()));
+	deptResult = deptResult.trim();
+}
+// ----------------------
+// Process Location Field
+// ----------------------
+locValue = "";
+if(ticketDetails != null && ticketDetails.containsKey("cf"))
+{
+	locValue = ticketDetails.get("cf").get("cf_location_zpeople");
+}
+locResult = "";
+if(locValue != null && locValue != "")
+{
+	locResult = locValue.substring(0,if(locValue.length() >= 18,18,locValue.length()));
+	locResult = locResult.trim();
+}
+// ----------------------
+// Process Title Field
+// ----------------------
+titleValue = "";
+if(ticketDetails != null && ticketDetails.containsKey("cf"))
+{
+	titleValue = ticketDetails.get("cf").get("cf_title");
+}
+titleResult = "";
+if(titleValue != null && titleValue != "")
+{
+	titleResult = titleValue.substring(0,if(titleValue.length() >= 18,18,titleValue.length()));
+	titleResult = titleResult.trim();
+}
+// ----------------------
+// Process Entity Field
+// ----------------------
+entityValue = "";
+if(ticketDetails != null && ticketDetails.containsKey("cf"))
+{
+	entityValue = ticketDetails.get("cf").get("cf_entity");
+}
+entityResult = "";
+if(entityValue != null && entityValue != "")
+{
+	entityResult = entityValue.substring(0,if(entityValue.length() >= 18,18,entityValue.length()));
+	entityResult = entityResult.trim();
+}
+// ----------------------
+// Prepare update map
+// ----------------------
+updateMap = Map();
+cfMap = Map();
+cfMap.put("cf_department_zpeople_id",deptResult);
+cfMap.put("cf_location_zpeople_id",locResult);
+cfMap.put("cf_title_id",titleResult);
+cfMap.put("cf_entity_id",entityResult);
+updateMap.put("cf",cfMap);
+// Convert map to JSON string
+jsonBody = updateMap.toString();
+// Update the ticket via Desk API using the connection
+response = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PUT
+	parameters:jsonBody
+	connection:"connectionlinkname"
+];
+// Log response
+info response;
