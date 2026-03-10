@@ -1,0 +1,45 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "=== Start UpdateOnboardingTicketSubject ===";
+
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found";
+	return;
+}
+// READ EXISTING SUBJECT
+existingSubject = "";
+if(ticketDetails.containsKey("subject") && ticketDetails.get("subject") != null)
+{
+	existingSubject = ticketDetails.get("subject").toString().trim();
+}
+info "Existing Subject: " + ifnull(existingSubject,"<EMPTY>");
+// PREPEND INITIATE ONBOARDING (AVOID DUPLICATE)
+if(existingSubject != "" && !existingSubject.startsWith("Initiate Onboarding"))
+{
+	newSubject = "Initiate Onboarding - " + existingSubject;
+	updatePayload = Map();
+	updatePayload.put("subject",newSubject);
+	updateResp = invokeurl
+	[
+		url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+		type :PUT
+		body:updatePayload.toString()
+		headers:{"Content-Type":"application/json"}
+		connection:"connectionlinkname"
+	];
+	info "Ticket subject updated successfully";
+	info "Updated Subject: " + newSubject;
+}
+else
+{
+	info "Subject already prefixed or empty. No update performed.";
+}
+info "=== End UpdateOnboardingTicketSubject ===";

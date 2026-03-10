@@ -1,0 +1,67 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+orgId = "deskorganizationid";
+info "Start RevokeBlueprint_Move_UpdateStatus";
+// ----------------------
+// Validate ticket ID
+// ----------------------
+if(ticketId == null)
+{
+	info "Ticket ID missing. Exiting.";
+	return;
+}
+// ----------------------
+// STEP 1: Revoke active blueprint
+// ----------------------
+info "Revoking active blueprint (if any)";
+revokeResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId + "/blueprint/revoke"
+	type :POST
+	headers:{"orgId":orgId,"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+info "Blueprint revoke response:";
+info revokeResp.toString();
+// ----------------------
+// STEP 2: Move ticket to Finance Payroll department
+// ----------------------
+info "Moving ticket to Finance Payroll department";
+movePayload = Map();
+movePayload.put("departmentId","targetdepartmentid");
+moveResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId + "/move"
+	type :POST
+	body:movePayload.toString()
+	headers:{"orgId":orgId,"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+info "Department move response:";
+info moveResp.toString();
+/*
+// ----------------------
+// STEP 3: Update ticket status
+// ----------------------
+info "Updating ticket status";
+
+statusPayload = Map();
+statusPayload.put("status", "Offboarding Request - In Progress");
+
+statusResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PUT
+	body : statusPayload.toString()
+	headers :
+	{
+		"orgId" : orgId,
+		"Content-Type" : "application/json"
+	}
+	connection : "connectionlinkname"
+];
+
+info "Status update response:";
+info statusResp.toString();
+*/
+info "End RevokeBlueprint_Move_UpdateStatus";

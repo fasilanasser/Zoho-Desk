@@ -1,0 +1,276 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "=== Start UpdateLoanTicketNumberInPayrollEmployeeCustomField ===";
+// Connections
+desk_connection = "deskconnectionlinkname";
+payroll_connection = "payrollconnectionlinkname";
+people_connection = "peopleconnectionlinkname";
+// ----------------------
+// Fetch Desk ticket
+// ----------------------
+info "Fetching Desk ticket: " + ticketId;
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	connection:"connectionlinkname"
+];
+info "Desk Ticket Response: " + ticketDetails.toString();
+if(ticketDetails == null || !ticketDetails.containsKey("subject"))
+{
+	info "Ticket not found or missing subject. Exiting.";
+	return;
+}
+// ----------------------
+// Extract Employee Display ID from subject
+// ----------------------
+originalSubject = ticketDetails.get("subject").toString();
+info "Original Subject: " + originalSubject;
+subjectWords = originalSubject.toList(" ");
+employeeDisplayId = "";
+remainingWords = List();
+foundEmpId = false;
+// First: Try extracting Employee ID from subject
+for each  word in subjectWords
+{
+	if(foundEmpId)
+	{
+		remainingWords.add(word);
+	}
+	else if(matches(word.toString(),"[0-9]{1,5}"))
+	{
+		employeeDisplayId = word.toString().trim();
+		foundEmpId = true;
+	}
+}
+// Second: If not found in subject → fallback to CF map
+if(employeeDisplayId == "")
+{
+	info "Employee ID not found in subject. Checking inside CF map...";
+	if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+	{
+		cfMap = ticketDetails.get("cf");
+		info "CF Map Content: " + cfMap.toString();
+		if(cfMap.containsKey("cf_zpeople_employee_id") && cfMap.get("cf_zpeople_employee_id") != null && cfMap.get("cf_zpeople_employee_id").toString().trim() != "")
+		{
+			employeeDisplayId = cfMap.get("cf_zpeople_employee_id").toString().trim();
+			info "Resolved Employee ID from CF: " + employeeDisplayId;
+			// Since ID wasn't in subject,
+			// treat full subject as remaining text
+			remainingWords = originalSubject.toList(" ");
+		}
+		else
+		{
+			info "cf_zpeople_employee_id missing or empty inside CF map. Exiting.";
+			return;
+		}
+	}
+	else
+	{
+		info "CF map not present in ticket response. Exiting.";
+		return;
+	}
+}
+else
+{
+	info "Resolved Employee Display ID from subject: " + employeeDisplayId;
+}
+// ----------------------
+// Rebuild Desk Ticket Subject
+// ----------------------
+remainingText = "";
+for each  w in remainingWords
+{
+	trimmedWord = w.toString().trim();
+	if(trimmedWord != "" && trimmedWord != "-")
+	{
+		if(remainingText == "")
+		{
+			remainingText = trimmedWord;
+		}
+		else
+		{
+			remainingText = remainingText + " " + trimmedWord;
+		}
+	}
+}
+newSubject = "Loan Request - " + employeeDisplayId;
+if(remainingText != "")
+{
+	newSubject = newSubject + " - " + remainingText;
+}
+info "Updated Ticket Subject: " + newSubject;
+// Update Desk ticket subject
+updateSubjectMap = Map();
+updateSubjectMap.put("subject",newSubject);
+updateResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PUT
+	body:updateSubjectMap.toString()
+	headers:{"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+info "Desk Ticket Subject Update Response: " + updateResp.toString();
+// ----------------------
+// Search Zoho People for employee
+// ----------------------
+searchParamsStr = "{" + "\"searchField\":\"EmployeeID\"," + "\"searchOperator\":\"Is\"," + "\"searchText\":\"" + employeeDisplayId + "\"" + "}";
+inputMap = Map();
+inputMap.put("searchParams",searchParamsStr);
+peopleResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+	type :GET
+	parameters:inputMap
+	connection:"connectionlinkname"
+];
+info "Zoho People Response: " + peopleResp.toString();
+entityName = "";
+if(peopleResp != null && peopleResp.containsKey("response") && peopleResp.get("response").containsKey("result"))
+{
+	empList = peopleResp.get("response").get("result");
+	if(empList.size() > 0)
+	{
+		empWrap = empList.get(0);
+		empRecord = empWrap.values().get(0).get(0);
+		if(empRecord.containsKey("Entity") && empRecord.get("Entity") != null)
+		{
+			entityName = empRecord.get("Entity").toString().trim();
+			info "Employee Entity: " + entityName;
+		}
+		else
+		{
+			info "Entity field missing for Employee ID: " + employeeDisplayId;
+			return;
+		}
+	}
+	else
+	{
+		info "No matching employee found in Zoho People for Employee ID: " + employeeDisplayId;
+		return;
+	}
+}
+else
+{
+	info "Invalid response from Zoho People";
+	return;
+}
+// ----------------------
+// Determine Payroll Org
+// ----------------------
+org_id = "";
+fieldId = "";
+if(entityName.equalsIgnoreCase("Entity One"))
+{
+	org_id = "PayrollEntity1";
+	fieldId = "PayrollCFieldID1";
+}
+else if(entityName.equalsIgnoreCase("Entity Two"))
+{
+	org_id = "PayrollEntity2";
+	fieldId = "PayrollCFieldID2";
+}
+else
+{
+	info "Entity not recognized for Payroll update: " + entityName;
+	return;
+}
+// ----------------------
+// Fetch Payroll employees (Pagination up to 10 pages)
+// ----------------------
+employeeMap = Map();
+pageList = {1,2,3,4,5,6,7,8,9,10};
+per_page = 200;
+for each  page in pageList
+{
+	resp = invokeurl
+	[
+		url :"https://www.zohoapis.com/payroll/v1/employees?organization_id=" + org_id + "&page=" + page + "&per_page=" + per_page
+		type :GET
+		connection:"connectionlinkname"
+	];
+	if(!resp.containsKey("employees") || resp.get("employees").size() == 0)
+	{
+		break;
+	}
+	for each  emp in resp.get("employees")
+	{
+		if(emp.containsKey("employee_number") && emp.get("employee_number") != null)
+		{
+			employeeMap.put(emp.get("employee_number").toString().trim(),emp.get("employee_id").toString());
+		}
+	}
+}
+info "Total Payroll employees fetched: " + employeeMap.size();
+// ----------------------
+// Find matching employee
+// ----------------------
+employeeId = employeeMap.get(employeeDisplayId);
+if(employeeId == null || employeeId == "")
+{
+	info "No matching employee found in Payroll. Exiting.";
+	return;
+}
+// ----------------------
+// Fetch full Payroll employee details
+// ----------------------
+employeeDetails = invokeurl
+[
+	url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + org_id
+	type :GET
+	connection:"connectionlinkname"
+];
+info "Payroll Employee Details Response: " + employeeDetails.toString();
+if(!employeeDetails.containsKey("employee"))
+{
+	info "Employee details not found in Payroll. Exiting.";
+	return;
+}
+emp = employeeDetails.get("employee");
+// ----------------------
+// Extract employee email
+// ----------------------
+employeeEmail = "";
+if(emp.containsKey("work_mail") && emp.get("work_mail") != null && emp.get("work_mail").toString().trim() != "")
+{
+	employeeEmail = emp.get("work_mail").toString().trim();
+}
+else if(emp.containsKey("personal_details") && emp.get("personal_details") != null)
+{
+	pd = emp.get("personal_details");
+	if(pd.containsKey("personal_mail") && pd.get("personal_mail") != null && pd.get("personal_mail").toString().trim() != "")
+	{
+		employeeEmail = pd.get("personal_mail").toString().trim();
+	}
+}
+if(employeeEmail == "")
+{
+	info "Employee email missing. Cannot update Payroll custom field. Exiting.";
+	return;
+}
+// ----------------------
+// Update Payroll custom field
+// ----------------------
+ticketNumber = ticketDetails.get("ticketNumber").toString();
+info "Updating Payroll custom field cf_loan_request_related_ticket with Ticket Number: " + ticketNumber;
+cf_map = Map();
+cf_map.put("customfield_id",fieldId);
+cf_map.put("value",ticketNumber);
+cf_list = List();
+cf_list.add(cf_map);
+json_body = Map();
+json_body.put("custom_fields",cf_list);
+json_body.put("work_mail",employeeEmail);
+headers_map = Map();
+headers_map.put("Content-Type","application/json");
+updateResp = invokeurl
+[
+	url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + org_id
+	type :PUT
+	body:json_body.toString()
+	headers:headers_map
+	connection:"connectionlinkname"
+];
+info "Payroll Update Response: " + updateResp.toString();
+info "=== End UpdateLoanTicketNumberInPayrollEmployeeCustomField ===";

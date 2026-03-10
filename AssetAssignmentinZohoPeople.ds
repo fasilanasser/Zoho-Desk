@@ -1,0 +1,202 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "=== Start UpdateAssetAssignmentInZohoPeople ===";
+// --------------------------------------------------
+// FETCH TICKET FROM ZOHO DESK
+// --------------------------------------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"featureFlags":"lookUp","Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// EXTRACT EMPLOYEE ID AND ASSETS
+// --------------------------------------------------
+cfMap = ifnull(ticketDetails.get("cf"),Map());
+employeeDisplayId = ifnull(cfMap.get("cf_employee_id"),"").toString().trim();
+deskAssetList = list();
+if(cfMap.containsKey("cf_asset") && cfMap.get("cf_asset") != null)
+{
+	try 
+	{
+		// If cf_asset is already a list
+		for each  asset in cfMap.get("cf_asset")
+		{
+			if(asset != null && asset.toString().trim() != "")
+			{
+				assetLines = asset.toString().trim().toList(";");
+				// Split by semicolon
+				for each  line in assetLines
+				{
+					if(line.trim() != "")
+					{
+						deskAssetList.add(line.trim());
+					}
+				}
+			}
+		}
+	}
+	catch (e)
+	{
+		// Single string fallback
+		assetStr = cfMap.get("cf_asset").toString().trim();
+		if(assetStr != "")
+		{
+			assetLines = assetStr.toList(";");
+			for each  line in assetLines
+			{
+				if(line.trim() != "")
+				{
+					deskAssetList.add(line.trim());
+				}
+			}
+		}
+	}
+}
+info "Ticket Number: " + ticketDetails.get("ticketNumber");
+info "Employee Display ID: " + employeeDisplayId;
+info "Desk Asset Values: " + deskAssetList.toString();
+if(employeeDisplayId == "")
+{
+	info "No Employee ID found in the ticket. Exiting.";
+	return;
+}
+if(deskAssetList.size() == 0)
+{
+	info "No asset values found in Desk. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// DESK → PEOPLE PICKLIST DISPLAY TEXT MAPPING
+// --------------------------------------------------
+assetValueMap = Map();
+assetValueMap.put("Laptop","Laptop");
+//assetValueMap.put("Peripherals - Mouse / Charger","Peripherals - Mouse / Charger");
+assetValueMap.put("Vehicle","Vehicle");
+assetValueMap.put("Tools","Tools");
+assetValueMap.put("Machinery","Machinery");
+assetValueMap.put("SIM Card","SIM Card");
+assetLabelList = list();
+for each  asset in deskAssetList
+{
+	if(assetValueMap.containsKey(asset))
+	{
+		assetLabelList.add(assetValueMap.get(asset));
+	}
+	else
+	{
+		info "WARNING: No mapping found for Desk asset: " + asset;
+	}
+}
+info "Mapped Asset Labels for Zoho People: " + assetLabelList.toString();
+if(assetLabelList.size() == 0)
+{
+	info "No valid assets to update. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// FETCH EMPLOYEE RECORD FROM ZOHO PEOPLE
+// --------------------------------------------------
+recordId = "";
+for each  sIndex in {1,201,401,601,801,1001}
+{
+	params = Map();
+	params.put("sIndex",sIndex.toString());
+	params.put("limit","200");
+	empResp = invokeurl
+	[
+		url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+		type :GET
+		parameters:params
+		connection:"connectionlinkname"
+	];
+	if(empResp == null || !empResp.containsKey("response") || !empResp.get("response").containsKey("result"))
+	{
+		break;
+	}
+	empList = empResp.get("response").get("result");
+	if(empList == null || empList.size() == 0)
+	{
+		break;
+	}
+	for each  empWrap in empList
+	{
+		empRecord = empWrap.values().get(0).get(0);
+		// EmployeeID check
+		empID = "";
+		if(empRecord.containsKey("EmployeeID"))
+		{
+			empID = empRecord.get("EmployeeID").toString().trim();
+		}
+		// Active status check
+		empStatus = "";
+		if(empRecord.containsKey("Employeestatus"))
+		{
+			empStatus = empRecord.get("Employeestatus").toString().trim();
+		}
+		// Match EmployeeID and Active status
+		if(empStatus == "Active" && empID == employeeDisplayId)
+		{
+			// Zoho internal record ID for update
+			if(empRecord.containsKey("Zoho_ID"))
+			{
+				recordId = empRecord.get("Zoho_ID").toString();
+				info "Found Zoho People Record ID: " + recordId;
+				break;
+			}
+		}
+	}
+	if(recordId != "")
+	{
+		break;
+	}
+}
+if(recordId == "")
+{
+	info "No active Zoho People record found for Employee Display ID: " + employeeDisplayId;
+	return;
+}
+// --------------------------------------------------
+// BUILD SEMICOLON-SEPARATED STRING OF ASSET LABELS
+// --------------------------------------------------
+assetStr = "";
+for each  label in assetLabelList
+{
+	if(assetStr == "")
+	{
+		assetStr = label.toString();
+	}
+	else
+	{
+		assetStr = assetStr + ";" + label.toString();
+	}
+}
+info "Final Asset string to be sent: " + assetStr;
+// --------------------------------------------------
+// UPDATE ZOHO PEOPLE
+// --------------------------------------------------
+inputDataMap = Map();
+inputDataMap.put("Asset_Assignment_Related_Ticket_Number",ticketDetails.get("ticketNumber"));
+inputDataMap.put("Asset",assetStr);
+// semicolon-separated labels
+info "Payload to Zoho People: " + inputDataMap.toString();
+inputMap = Map();
+inputMap.put("inputType","json");
+inputMap.put("recordId",recordId);
+inputMap.put("inputData",inputDataMap);
+updateResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/json/employee/updateRecord"
+	type :POST
+	parameters:inputMap
+	connection:"connectionlinkname"
+];
+info "Zoho People Update Response: " + updateResp.toString();
+info "=== End UpdateAssetAssignmentInZohoPeople ===";

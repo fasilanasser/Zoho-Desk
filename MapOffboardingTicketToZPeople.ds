@@ -1,0 +1,114 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "Start UpdateRelatedTicketInZohoPeople";
+// ----------------------
+// Fetch ticket from Desk
+// ----------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"featureFlags":"lookUp","Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found";
+	return;
+}
+// ----------------------
+// Read Employee Display ID from cf_zpeople_employee_id
+// ----------------------
+employeeDisplayId = "";
+if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+{
+	cfMap = ticketDetails.get("cf");
+	if(cfMap.containsKey("cf_zpeople_employee_id") && cfMap.get("cf_zpeople_employee_id") != null)
+	{
+		employeeDisplayId = cfMap.get("cf_zpeople_employee_id").toString();
+	}
+}
+info "Resolved Employee Display ID: " + ifnull(employeeDisplayId,"Not found");
+if(employeeDisplayId == "")
+{
+	info "Employee Display ID not found, cannot update Zoho People";
+	return;
+}
+// ----------------------
+// Fetch all active employees from Zoho People
+// ----------------------
+employeeMap = Map();
+// Key = EmployeeID, Value = Zoho_ID
+limit = 200;
+for each  sIndex in {1,201,401,601,801,1001}
+{
+	inputMap = Map();
+	inputMap.put("sIndex",sIndex.toString());
+	inputMap.put("limit",limit.toString());
+	empResp = invokeurl
+	[
+		url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+		type :GET
+		parameters:inputMap
+		connection:"connectionlinkname"
+	];
+	if(!empResp.containsKey("response") || !empResp.get("response").containsKey("result"))
+	{
+		break;
+	}
+	empList = empResp.get("response").get("result");
+	if(empList == null || empList.size() == 0)
+	{
+		break;
+	}
+	for each  empWrap in empList
+	{
+		empRecord = empWrap.values().get(0).get(0);
+		if(empRecord.containsKey("EmployeeID") && empRecord.containsKey("Employeestatus"))
+		{
+			empStatus = empRecord.get("Employeestatus").toString().trim();
+			empID = empRecord.get("EmployeeID").toString().trim();
+			recordId = "";
+			if(empRecord.containsKey("Zoho_ID") && empRecord.get("Zoho_ID") != null)
+			{
+				recordId = empRecord.get("Zoho_ID").toString().trim();
+			}
+			if(empStatus.equalsIgnoreCase("Active") && empID != "" && recordId != "")
+			{
+				employeeMap.put(empID,recordId);
+			}
+		}
+	}
+}
+info "Total Active Employees fetched from Zoho People: " + employeeMap.size();
+// ----------------------
+// Resolve Desk field to Zoho_ID
+// ----------------------
+recordId = employeeMap.get(employeeDisplayId);
+if(recordId == null || recordId == "")
+{
+	info "No Zoho People record found for EmployeeID: " + employeeDisplayId;
+	return;
+}
+// ----------------------
+// Prepare payload to update Zoho People
+// ----------------------
+inputDataMap = Map();
+inputDataMap.put("Employee_Status_Change_Related_Ticket_Number",ticketDetails.get("ticketNumber").toString());
+inputData = inputDataMap.toString();
+inputMap = Map();
+inputMap.put("inputType","json");
+inputMap.put("recordId",recordId);
+inputMap.put("inputData",inputData);
+// ----------------------
+// Call Zoho People API to update the employee record
+// ----------------------
+updateResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/json/employee/updateRecord"
+	type :POST
+	parameters:inputMap
+	connection:"connectionlinkname"
+];
+info "Zoho People update response: " + updateResp.toString();
+info "End UpdateRelatedTicketInZohoPeople";

@@ -1,0 +1,47 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+orgId = "deskorganizationid";
+// replace with your Org ID
+info "=== Start CopyLeaveTypeToLeaveTypeID ===";
+// --------------------------------------------------
+// Step 1: Fetch ticket details
+// --------------------------------------------------
+ticketDetails = zoho.desk.getRecordById(orgId,"Tickets",ticketId,"deskorganizationid");
+// --------------------------------------------------
+// Step 2: Process cf_leave_type field
+// --------------------------------------------------
+leaveTypeValue = "";
+if(ticketDetails != null && ticketDetails.containsKey("cf"))
+{
+	leaveTypeValue = ticketDetails.get("cf").get("cf_leave_type");
+}
+leaveTypeResult = "";
+if(leaveTypeValue != null && leaveTypeValue != "")
+{
+	// Take first 18 characters if value is long (same logic as your other fields)
+	leaveTypeResult = leaveTypeValue.substring(0,if(leaveTypeValue.length() >= 18,18,leaveTypeValue.length()));
+	leaveTypeResult = leaveTypeResult.trim();
+}
+// --------------------------------------------------
+// Step 3: Prepare update map
+// --------------------------------------------------
+updateMap = Map();
+cfMap = Map();
+cfMap.put("cf_leave_type_id",leaveTypeResult);
+// copy value here
+updateMap.put("cf",cfMap);
+// Convert map to JSON string
+jsonBody = updateMap.toString();
+// --------------------------------------------------
+// Step 4: Update ticket via Desk API
+// --------------------------------------------------
+response = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PUT
+	parameters:jsonBody
+	connection:"connectionlinkname"
+];
+// Log response
+info "Updated Ticket Response: " + response;
+info "=== End CopyLeaveTypeToLeaveTypeID ===";

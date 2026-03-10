@@ -1,0 +1,200 @@
+ticketId = input.ticketId.toLong();
+info "=== Start UpdateEmployeeTypeAndVisaFields ===";
+// --------------------------------------------------
+// FETCH DESK TICKET
+// --------------------------------------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found";
+}
+// --------------------------------------------------
+// READ EMPLOYEE ID AND CUSTOM FIELDS FROM DESK
+// --------------------------------------------------
+deskEmpId = 0;
+visaStatus = "";
+mohreStatus = "";
+gdrfaStatus = "";
+visaExpiry = "";
+mohreExpiry = "";
+if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+{
+	cfMap = ticketDetails.get("cf");
+	if(cfMap.containsKey("cf_employee_id") && cfMap.get("cf_employee_id") != null)
+	{
+		deskEmpId = ifnull(cfMap.get("cf_employee_id"),"0").toLong();
+	}
+	if(cfMap.containsKey("cf_visa_status"))
+	{
+		visaStatus = ifnull(cfMap.get("cf_visa_status"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_mohre_status"))
+	{
+		mohreStatus = ifnull(cfMap.get("cf_mohre_status"),"").toString().trim();
+	}
+	//if(cfMap.containsKey("cf_gdrfa_status"))
+	//{
+	//gdrfaStatus = ifnull(cfMap.get("cf_gdrfa_status"),"").toString().trim();
+	//	}
+	if(cfMap.containsKey("cf_visa_expiry_date"))
+	{
+		visaExpiry = ifnull(cfMap.get("cf_visa_expiry_date"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_mohre_contract_expiry_date"))
+	{
+		mohreExpiry = ifnull(cfMap.get("cf_mohre_contract_expiry_date"),"").toString().trim();
+	}
+}
+info "Employee ID from Desk: " + deskEmpId;
+if(deskEmpId == 0)
+{
+	info "Employee ID missing in Desk ticket.";
+}
+// --------------------------------------------------
+// FETCH ALL ACTIVE EMPLOYEES FROM ZOHO PEOPLE
+// --------------------------------------------------
+employeeMap = Map();
+limit = 200;
+for each  sIndex in {1,201,401,601,801,1001}
+{
+	inputMap = Map();
+	inputMap.put("sIndex",sIndex.toString());
+	inputMap.put("limit",limit.toString());
+	empResp = invokeurl
+	[
+		url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+		type :GET
+		parameters:inputMap
+		connection:"connectionlinkname"
+	];
+	if(!empResp.containsKey("response") || !empResp.get("response").containsKey("result"))
+	{
+		break;
+	}
+	empList = empResp.get("response").get("result");
+	if(empList == null || empList.size() == 0)
+	{
+		break;
+	}
+	for each  empWrap in empList
+	{
+		empRecord = empWrap.values().get(0).get(0);
+		if(empRecord.containsKey("EmployeeID") && empRecord.containsKey("Employeestatus"))
+		{
+			empStatus = empRecord.get("Employeestatus").toString().trim();
+			empID = empRecord.get("EmployeeID").toString().trim();
+			recordId = "";
+			if(empRecord.containsKey("Zoho_ID") && empRecord.get("Zoho_ID") != null)
+			{
+				recordId = empRecord.get("Zoho_ID").toString().trim();
+			}
+			if(empStatus.equalsIgnoreCase("Active") && empID != "" && recordId != "")
+			{
+				employeeMap.put(empID,recordId);
+			}
+		}
+	}
+}
+info "Total Active Employees fetched from Zoho People: " + employeeMap.size();
+// --------------------------------------------------
+// LOCATE EMPLOYEE BY EmployeeID
+// --------------------------------------------------
+recordId = employeeMap.get(deskEmpId.toString());
+if(recordId == null || recordId == "")
+{
+	info "Employee not found for EmployeeID: " + deskEmpId;
+}
+// --------------------------------------------------
+// DATE CONVERSION TO dd-MMM-yyyy
+// --------------------------------------------------
+formattedVisaExpiry = "";
+formattedMohreExpiry = "";
+if(visaExpiry != "")
+{
+	try 
+	{
+		dateObj = visaExpiry.toDate("yyyy-MM-dd");
+		formattedVisaExpiry = dateObj.toString("dd-MMM-yyyy");
+	}
+	catch (e)
+	{
+		info "Invalid VISA Expiry Date: " + visaExpiry;
+	}
+}
+if(mohreExpiry != "")
+{
+	try 
+	{
+		dateObj = mohreExpiry.toDate("yyyy-MM-dd");
+		formattedMohreExpiry = dateObj.toString("dd-MMM-yyyy");
+	}
+	catch (e)
+	{
+		info "Invalid MOHRE Contract Expiry Date: " + mohreExpiry;
+	}
+}
+// --------------------------------------------------
+// PREPARE PAYLOAD TO UPDATE ZOHO PEOPLE
+// --------------------------------------------------
+updateData = Map();
+updateData.put("Employee_type","Permanent");
+updateData.put("VISA_Status",visaStatus);
+updateData.put("MOHRE_Status",mohreStatus);
+//updateData.put("GDRFA_Status",gdrfaStatus);
+expiryUpdated = false;
+if(formattedVisaExpiry != "")
+{
+	updateData.put("VISA_Expiry_Date",formattedVisaExpiry);
+	expiryUpdated = true;
+}
+if(formattedMohreExpiry != "")
+{
+	updateData.put("MOHRE_Contract_Expiry_Date",formattedMohreExpiry);
+	expiryUpdated = true;
+}
+inputMap = Map();
+inputMap.put("inputType","json");
+inputMap.put("recordId",recordId);
+inputMap.put("inputData",updateData.toString());
+// --------------------------------------------------
+// CALL ZOHO PEOPLE TO UPDATE EMPLOYEE RECORD
+// --------------------------------------------------
+updateResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/json/employee/updateRecord"
+	type :POST
+	parameters:inputMap
+	connection:"connectionlinkname"
+];
+info "Zoho People update response: " + updateResp.toString();
+// --------------------------------------------------
+// CLEAR DOCUMENT EXPIRY ALERT FLAG
+// --------------------------------------------------
+if(expiryUpdated == true && recordId != null && recordId != "")
+{
+	info "Clearing Document_Expiry_Alert field";
+	clearData = Map();
+	clearData.put("Document_Expiry_Alert","");
+	clearInput = Map();
+	clearInput.put("recordId",recordId);
+	clearInput.put("inputData",clearData);
+	clearResp = invokeurl
+	[
+		url :"https://people.zoho.com/people/api/forms/json/employee/updateRecord"
+		type :POST
+		parameters:clearInput
+		connection:"connectionlinkname"
+	];
+	info "Document_Expiry_Alert cleared response: " + clearResp.toString();
+}
+else
+{
+	info "Expiry not updated or Record ID missing. Skipping Document_Expiry_Alert clear.";
+}
+info "=== End UpdateEmployeeTypeAndVisaFields ===";

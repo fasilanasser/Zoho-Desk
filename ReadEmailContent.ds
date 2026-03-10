@@ -1,0 +1,275 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "=== Start ReadEmailAndMatchPayrollEmployee ===";
+desk_org_id = "deskorganizationid";
+desk_connection = "deskdesk";
+people_connection = "zohopeople";
+payroll_connection = "zohopayroll";
+// --------------------------------------------------
+// STEP 1: Fetch ticket threads
+// --------------------------------------------------
+threadsResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId + "/threads"
+	type :GET
+	headers:{"Content-Type":"application/json"}
+	connection:"deskconnectionlinkname"
+];
+if(threadsResp == null || !threadsResp.containsKey("data") || threadsResp.get("data").isEmpty())
+{
+	info "No threads found. Exiting.";
+	return;
+}
+threadId = threadsResp.get("data").get(0).get("id").toString();
+info "Thread ID: " + threadId;
+// --------------------------------------------------
+// STEP 2: Fetch original email content
+// --------------------------------------------------
+originalResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId + "/threads/" + threadId + "/originalContent"
+	type :GET
+	headers:{"Content-Type":"application/json"}
+	connection:"deskconnectionlinkname"
+];
+if(originalResp == null || !originalResp.containsKey("content"))
+{
+	info "Original email content not found. Exiting.";
+	return;
+}
+rawEmail = originalResp.get("content").toString();
+emailText = rawEmail.replaceAll("=C2=A0"," ").replaceAll("=E2=80=A2"," ").replaceAll("=\\r?\\n"," ").replaceAll("\\r"," ").replaceAll("\\n"," ").trim();
+info "Cleaned Email Text:";
+info emailText;
+// --------------------------------------------------
+// STEP 3: Extract employee full name from email
+// --------------------------------------------------
+employeeFullName = "";
+hiIndex = emailText.indexOf("Hi ");
+if(hiIndex != -1)
+{
+	nameStart = hiIndex + 3;
+	commaIndex = emailText.indexOf(",",nameStart);
+	if(commaIndex != -1)
+	{
+		employeeFullName = emailText.substring(nameStart,commaIndex).trim();
+		employeeFullName = employeeFullName.replaceAll("=+","");
+		employeeFullName = employeeFullName.replaceAll("[^A-Za-z\\-\\' ]","");
+		employeeFullName = employeeFullName.replaceAll("\\s+"," ");
+		employeeFullName = employeeFullName.trim();
+	}
+}
+info "Resolved Employee Full Name: " + employeeFullName;
+// --------------------------------------------------
+// STEP 4: Fetch Zoho People record
+// --------------------------------------------------
+employeeDisplayId = "";
+entityName = "";
+employeeRecordId = "";
+limit = 200;
+for each  sIndex in {1,201,401,601,801,1001}
+{
+	inputMap = Map();
+	inputMap.put("sIndex",sIndex.toString());
+	inputMap.put("limit",limit.toString());
+	peopleResp = invokeurl
+	[
+		url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+		type :GET
+		parameters:inputMap
+		connection:"peopleconnectionlinkname"
+	];
+	if(!peopleResp.containsKey("response") || !peopleResp.get("response").containsKey("result"))
+	{
+		break;
+	}
+	resultList = peopleResp.get("response").get("result");
+	if(resultList == null || resultList.size() == 0)
+	{
+		break;
+	}
+	for each  recWrap in resultList
+	{
+		for each  recId in recWrap.keys()
+		{
+			recList = recWrap.get(recId);
+			if(recList != null && recList.size() > 0)
+			{
+				rec = recList.get(0);
+				if(rec.containsKey("Employee_Name") && rec.get("Employee_Name").toString().trim().equalsIgnoreCase(employeeFullName))
+				{
+					if(rec.containsKey("Entity"))
+					{
+						entityName = rec.get("Entity").toString().trim();
+					}
+					if(rec.containsKey("EmployeeID"))
+					{
+						employeeDisplayId = rec.get("EmployeeID").toString().trim();
+					}
+					if(rec.containsKey("Zoho_ID"))
+					{
+						employeeRecordId = rec.get("Zoho_ID").toString().trim();
+					}
+					break;
+				}
+			}
+		}
+		if(employeeDisplayId != "" && employeeRecordId != "" && entityName != "")
+		{
+			break;
+		}
+	}
+	if(employeeDisplayId != "" && employeeRecordId != "" && entityName != "")
+	{
+		break;
+	}
+}
+if(employeeDisplayId == "" || employeeRecordId == "" || entityName == "")
+{
+	info "Zoho People employee not resolved using Employee_Name. Exiting.";
+	return;
+}
+info "Resolved Entity: " + entityName;
+info "Resolved Employee ID: " + employeeDisplayId;
+info "Resolved Zoho People Record ID: " + employeeRecordId;
+// --------------------------------------------------
+// STEP 5: Resolve Payroll Org + Custom Field
+// --------------------------------------------------
+payroll_org_id = "";
+ticketFieldApi = "";
+ticketFieldId = "";
+if(entityName.equalsIgnoreCase("Entity One"))
+{
+	payroll_org_id = "PayrollEntityID1";
+	ticketFieldApi = "cf_salary_certificate_related_ticket";
+	ticketFieldId = "PayrollCFieldID1";
+}
+else if(entityName.equalsIgnoreCase("Entity Two"))
+{
+	payroll_org_id = "PayrollEntityID2";
+	ticketFieldApi = "cf_salary_certificate_related_ticket";
+}
+else
+{
+	info "Unknown entity. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// STEP 6: Fetch Payroll Employees with pagination
+// --------------------------------------------------
+employeeMap = Map();
+pageList = {1,2,3,4,5,6,7,8,9,10};
+per_page = 200;
+for each  page in pageList
+{
+	resp = invokeurl
+	[
+		url :"https://www.zohoapis.com/payroll/v1/employees?organization_id=" + payroll_org_id + "&page=" + page + "&per_page=" + per_page
+		type :GET
+		connection:"payrollconnectionlinkname"
+	];
+	if(resp == null || !resp.containsKey("employees") || resp.get("employees").size() == 0)
+	{
+		break;
+	}
+	for each  emp in resp.get("employees")
+	{
+		if(emp.containsKey("employee_number") && emp.get("employee_number") != null)
+		{
+			employeeMap.put(emp.get("employee_number").toString().trim(),emp.get("employee_id").toString());
+		}
+	}
+}
+employeeId = employeeMap.get(employeeDisplayId);
+if(employeeId == null || employeeId == "")
+{
+	info "Payroll employee not found. Exiting.";
+	return;
+}
+info "Matched Payroll Employee ID: " + employeeId;
+// --------------------------------------------------
+// STEP 7: Fetch Payroll Employee Details
+// --------------------------------------------------
+employeeDetailResp = invokeurl
+[
+	url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + payroll_org_id
+	type :GET
+	connection:"payrollconnectionlinkname"
+];
+if(!employeeDetailResp.containsKey("employee"))
+{
+	info "Failed to fetch Payroll employee details.";
+	return;
+}
+empDetail = employeeDetailResp.get("employee");
+workMail = ifnull(empDetail.get("work_mail"),"");
+relatedTicketNumber = "";
+if(empDetail.containsKey("custom_field_hash"))
+{
+	cfHash = empDetail.get("custom_field_hash");
+	if(cfHash.containsKey(ticketFieldApi))
+	{
+		relatedTicketNumber = cfHash.get(ticketFieldApi).toString().trim();
+	}
+}
+info "Related Ticket Number from Payroll: " + relatedTicketNumber;
+if(relatedTicketNumber == "")
+{
+	info "No related ticket found. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// STEP 8: Search Desk Ticket
+// --------------------------------------------------
+searchCriteria = Map();
+searchCriteria.put("ticketNumber",relatedTicketNumber);
+searchResp = zoho.desk.searchRecords(desk_org_id,"Tickets",0,1,searchCriteria,"deskdesk");
+if(!searchResp.containsKey("data") || searchResp.get("data").isEmpty())
+{
+	info "Related Desk ticket not found.";
+	return;
+}
+relatedTicketId = searchResp.get("data").get(0).get("id");
+info "Resolved Desk Ticket ID: " + relatedTicketId;
+// --------------------------------------------------
+// STEP 9: Revoke & Close Both Tickets
+// --------------------------------------------------
+for each  closeId in {relatedTicketId,ticketId}
+{
+	invokeurl
+	[
+		url :"https://desk.zoho.com/api/v1/tickets/" + closeId + "/revokeBlueprint"
+		type :POST
+		headers:{"orgId":desk_org_id,"Content-Type":"application/json"}
+		connection:"deskconnectionlinkname"
+	]
+	updateMap = Map();
+	updateMap.put("status","Closed");
+	zoho.desk.update(desk_org_id,"Tickets",closeId,updateMap,"deskconnectionlinkname");
+}
+// --------------------------------------------------
+// STEP 10: Clear Payroll Custom Field
+// --------------------------------------------------
+if(workMail != "" && ticketFieldId != "")
+{
+	cf_map = Map();
+	cf_map.put("customfield_id",ticketFieldId);
+	cf_map.put("value","");
+	cf_list = List();
+	cf_list.add(cf_map);
+	updatePayload = Map();
+	updatePayload.put("custom_fields",cf_list);
+	updatePayload.put("work_mail",workMail);
+	headers_map = Map();
+	headers_map.put("Content-Type","application/json");
+	clearResp = invokeurl
+	[
+		url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + payroll_org_id
+		type :PUT
+		body:updatePayload.toString()
+		headers:headers_map
+		connection:"payrollconnectionlinkname"
+	];
+	info "Payroll field cleared successfully.";
+}
+info "=== End ReadEmailAndMatchPayrollEmployee ===";

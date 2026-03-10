@@ -1,0 +1,36 @@
+ticketId = input.ticketId.toLong();
+orgId = deskorganizationid;
+// Zoho Desk Org ID
+targetDepartmentId = deskdepartmentid;
+targetStatus = "Collection of Documents and Information";
+connectionName = "connectionlinkname";
+ticketDetails = zoho.desk.getRecordById(orgId,"Tickets",ticketId,"connectionlinkname");
+ticketStatus = "";
+if(ticketDetails != null && ticketDetails.containsKey("status"))
+{
+	ticketStatus = ticketDetails.get("status");
+}
+info "Current Ticket Status: " + ticketStatus;
+if(ticketStatus == "Closed - Onboarding Request" || ticketStatus == "Closed - Offboarding Request")
+{
+	// Move ticket to target department
+	moveResponse = zoho.desk.ticket.move(orgId,ticketId,targetDepartmentId,"connectionlinkname");
+	
+	info moveResponse;
+	// Update ticket status in new department
+	updateMap = Map();
+	updateMap.put("status",targetStatus);
+	statusUpdateResponse = invokeurl
+	[
+		url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+		type :PUT
+		parameters:updateMap.toString()
+		connection:"connectionlinkname"
+	];
+	info "Ticket status updated to: " + targetStatus;
+	info statusUpdateResponse;
+}
+else
+{
+	info "Ticket status does not match onboarding/offboarding closure";
+}

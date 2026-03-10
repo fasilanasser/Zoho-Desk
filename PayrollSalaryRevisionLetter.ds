@@ -1,0 +1,277 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "=== Start SalaryRevisionLetterRequest ===";
+// --------------------------------------------------
+// Connections
+// --------------------------------------------------
+desk_connection = "deskconnectionlinkname";
+people_connection = "peopleconnectionlinkname";
+payroll_connection = "payrollconnectionlinkname";
+// --------------------------------------------------
+// STEP 1: Fetch Desk Ticket
+// --------------------------------------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	connection:"deskconnectionlinkname"
+];
+if(ticketDetails == null || !ticketDetails.containsKey("subject"))
+{
+	info "Ticket not found or missing subject.";
+	return;
+}
+originalSubject = ticketDetails.get("subject").toString();
+ticketNumber = ticketDetails.get("ticketNumber").toString();
+info "Original Subject: " + originalSubject;
+// --------------------------------------------------
+// STEP 2: Extract Employee ID From Subject
+// --------------------------------------------------
+subjectWords = originalSubject.toList(" ");
+employeeDisplayId = "";
+remainingWords = list();
+foundEmpId = false;
+for each  word in subjectWords
+{
+	if(matches(word.toString(),"[0-9]{1,5}") && !foundEmpId)
+	{
+		employeeDisplayId = word.toString().trim();
+		foundEmpId = true;
+	}
+	else if(foundEmpId)
+	{
+		remainingWords.add(word);
+	}
+}
+// --------------------------------------------------
+// STEP 3: Fallback to cf_zpeople_employee_id (Inside CF Map)
+// --------------------------------------------------
+if(employeeDisplayId == "")
+{
+	info "Employee ID not found in subject. Checking cf_zpeople_employee_id inside CF map...";
+	if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+	{
+		cfMap = ticketDetails.get("cf");
+		info "CF Map Content: " + cfMap.toString();
+		if(cfMap.containsKey("cf_zpeople_employee_id") && cfMap.get("cf_zpeople_employee_id") != null && cfMap.get("cf_zpeople_employee_id").toString().trim() != "")
+		{
+			employeeDisplayId = cfMap.get("cf_zpeople_employee_id").toString().trim();
+			info "Resolved Employee ID from CF: " + employeeDisplayId;
+			// Treat full subject as remaining text since ID not in subject
+			remainingWords = list();
+			remainingWords.add(originalSubject);
+		}
+		else
+		{
+			info "cf_zpeople_employee_id is empty or missing inside CF map.";
+		}
+	}
+	else
+	{
+		info "CF map not found in ticket response.";
+	}
+}
+if(employeeDisplayId == "")
+{
+	info "Employee ID not found in subject or CF. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// STEP 4: Build New Subject
+// --------------------------------------------------
+remainingText = "";
+for each  w in remainingWords
+{
+	trimmedWord = w.toString().trim();
+	if(trimmedWord != "" && trimmedWord != "-")
+	{
+		if(remainingText == "")
+		{
+			remainingText = trimmedWord;
+		}
+		else
+		{
+			remainingText = remainingText + " " + trimmedWord;
+		}
+	}
+}
+newSubject = "Salary Revision Letter for Employee ID - " + employeeDisplayId;
+if(remainingText != "")
+{
+	newSubject = newSubject + " - " + remainingText;
+}
+info "New Subject: " + newSubject;
+// --------------------------------------------------
+// STEP 5: Update Desk Ticket Subject
+// --------------------------------------------------
+updateMap = Map();
+updateMap.put("subject",newSubject);
+updateResp = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PUT
+	body:updateMap.toString()
+	headers:{"Content-Type":"application/json"}
+	connection:"deskconnectionlinkname"
+];
+info "Desk Subject Update Response: " + updateResp.toString();
+// --------------------------------------------------
+// STEP 6: Search Zoho People by EmployeeID
+// --------------------------------------------------
+searchParamsStr = "{ \"searchField\":\"EmployeeID\", \"searchOperator\":\"Is\", \"searchText\":\"" + employeeDisplayId + "\" }";
+peopleInput = Map();
+peopleInput.put("searchParams",searchParamsStr);
+peopleResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+	type :GET
+	parameters:peopleInput
+	connection:"peopleconnectionlinkname"
+];
+info "Zoho People Response: " + peopleResp.toString();
+// --------------------------------------------------
+// STEP 7: Process Employee Record
+// --------------------------------------------------
+entityName = "";
+if(peopleResp != null && peopleResp.containsKey("response") && peopleResp.get("response").containsKey("result"))
+{
+	empList = peopleResp.get("response").get("result");
+	if(empList.size() > 0)
+	{
+		empWrap = empList.get(0);
+		empRecord = empWrap.values().get(0).get(0);
+		if(empRecord.containsKey("Entity") && empRecord.get("Entity") != null)
+		{
+			entityName = empRecord.get("Entity").toString().trim();
+			info "Employee Entity: " + entityName;
+		}
+	}
+}
+if(entityName == "")
+{
+	info "Entity not resolved. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// STEP 8: Resolve Payroll Org + Field ID
+// --------------------------------------------------
+org_id = "";
+fieldId = "";
+if(entityName.equalsIgnoreCase("Entity One"))
+{
+	org_id = "PayrollEntityID1";
+	fieldId = "PayrollFieldID1";
+}
+else if(entityName.equalsIgnoreCase("Entity Two"))
+{
+	org_id = "PayrollEntityID2";
+	fieldId = "PayrollFieldID2";
+}
+else
+{
+	info "Unknown entity. Exiting.";
+	return;
+}
+// --------------------------------------------------
+// STEP 9: Fetch Payroll Employees with Pagination
+// --------------------------------------------------
+employeeId = "";
+pageList = {1,2,3,4,5,6,7,8,9,10};
+for each  pageNum in pageList
+{
+	employeesResp = invokeurl
+	[
+		url :"https://www.zohoapis.com/payroll/v1/employees?organization_id=" + org_id + "&page=" + pageNum + "&per_page=200"
+		type :GET
+		connection:"payrollconnectionlinkname"
+	];
+	if(employeesResp.containsKey("employees") && employeesResp.get("employees").size() > 0)
+	{
+		for each  emp in employeesResp.get("employees")
+		{
+			if(emp.containsKey("employee_number") && emp.get("employee_number") != null)
+			{
+				if(emp.get("employee_number").toString().trim() == employeeDisplayId)
+				{
+					employeeId = emp.get("employee_id").toString();
+					info "Matched Payroll Employee ID: " + employeeId;
+					break;
+				}
+			}
+		}
+	}
+	else
+	{
+		break;
+	}
+	if(employeeId != "")
+	{
+		break;
+	}
+}
+if(employeeId == "")
+{
+	info "Payroll employee not found.";
+	return;
+}
+// --------------------------------------------------
+// STEP 10: Fetch Payroll Employee Details
+// --------------------------------------------------
+employeeDetails = invokeurl
+[
+	url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + org_id
+	type :GET
+	connection:"payrollconnectionlinkname"
+];
+employeeEmail = "";
+if(employeeDetails.containsKey("employee"))
+{
+	emp = employeeDetails.get("employee");
+	if(emp.containsKey("work_mail") && emp.get("work_mail") != null && emp.get("work_mail").toString().trim() != "")
+	{
+		employeeEmail = emp.get("work_mail").toString().trim();
+	}
+	else if(emp.containsKey("personal_details") && emp.get("personal_details") != null)
+	{
+		pd = emp.get("personal_details");
+		if(pd.containsKey("personal_mail") && pd.get("personal_mail") != null && pd.get("personal_mail").toString().trim() != "")
+		{
+			employeeEmail = pd.get("personal_mail").toString().trim();
+		}
+	}
+}
+if(employeeEmail == "")
+{
+	info "Employee email missing. Cannot update Payroll.";
+	return;
+}
+// --------------------------------------------------
+// STEP 11: Update Payroll Custom Field
+// --------------------------------------------------
+if(fieldId != "")
+{
+	cf_map = Map();
+	cf_map.put("customfield_id",fieldId);
+	cf_map.put("value",ticketNumber);
+	cf_list = list();
+	cf_list.add(cf_map);
+	json_body = Map();
+	json_body.put("custom_fields",cf_list);
+	json_body.put("work_mail",employeeEmail);
+	headers_map = Map();
+	headers_map.put("Content-Type","application/json");
+	payrollUpdateResp = invokeurl
+	[
+		url :"https://www.zohoapis.com/payroll/v1/employees/" + employeeId + "?organization_id=" + org_id
+		type :PUT
+		body:json_body.toString()
+		headers:headers_map
+		connection:"payrollconnectionlinkname"
+	];
+	info "Payroll Update Response: " + payrollUpdateResp.toString();
+}
+else
+{
+	info "Custom field not yet created for this entity. Skipping Payroll update.";
+}
+info "=== End SalaryRevisionLetterRequest ===";

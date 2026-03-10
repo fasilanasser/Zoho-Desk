@@ -1,0 +1,60 @@
+// Input: ticketId (Long)
+ticketId = input.ticketId.toLong();
+info "Start UpdateOffboardingTicketSubject with featureFlags";
+// ----------------------
+// Fetch ticket using raw API
+// ----------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"featureFlags":"lookUp","Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found";
+	return;
+}
+// ----------------------
+// Log full payload (for debugging)
+// ----------------------
+info "----- FULL PAYLOAD (featureFlags enabled) -----";
+info ticketDetails.toString();
+info "-----------------------------------------------";
+// ----------------------
+// Read EmployeeID from cf_zpeople_employee_id
+// ----------------------
+employeeDisplayId = "";
+if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+{
+	cfMap = ticketDetails.get("cf");
+	if(cfMap.containsKey("cf_zpeople_employee_id") && cfMap.get("cf_zpeople_employee_id") != null)
+	{
+		employeeDisplayId = cfMap.get("cf_zpeople_employee_id").toString().trim();
+	}
+}
+info "Resolved Employee Display ID: " + ifnull(employeeDisplayId,"EmployeeID not found");
+// ----------------------
+// Update ticket subject
+// ----------------------
+if(employeeDisplayId != "")
+{
+	updatePayload = Map();
+	updatePayload.put("subject","Initiate Offboarding for Employee ID " + employeeDisplayId);
+	updateResp = invokeurl
+	[
+		url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+		type :PUT
+		body:updatePayload.toString()
+		headers:{"Content-Type":"application/json"}
+		connection:"connectionlinkname"
+	];
+	info "Ticket subject updated successfully";
+	info "Update response: " + updateResp.toString();
+}
+else
+{
+	info "EmployeeID not found, ticket subject not updated";
+}
+info "End UpdateOffboardingTicketSubject";

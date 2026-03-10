@@ -1,0 +1,281 @@
+ticketId = input.ticketId.toLong();
+info "=== Start SplitMobileSyncAndCreateEmployee ===";
+// --------------------------------------------------
+// FETCH DESK TICKET
+// --------------------------------------------------
+ticketDetails = invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :GET
+	headers:{"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+];
+if(ticketDetails == null)
+{
+	info "Ticket not found";
+}
+// --------------------------------------------------
+// READ CUSTOM FIELDS FROM DESK
+// --------------------------------------------------
+deskMobile = "";
+deskEmpId = 0;
+firstName = "";
+lastName = "";
+emailId = "";
+departmentId = "";
+locationName = "";
+titleId = "";
+dateofjoining = "";
+employeeType = "";
+employeeClassifications = "";
+experience = "";
+entityId = "";
+birthdate = "";
+addressZpeople = "";
+maritalStatus = "";
+accommodationEligibility = "";
+transportationEligibility = "";
+telecomEligibility = "";
+gender = "";
+sourceofhire = "";
+reportingto = "";
+if(ticketDetails.containsKey("cf") && ticketDetails.get("cf") != null)
+{
+	cfMap = ticketDetails.get("cf");
+	if(cfMap.containsKey("cf_mobile") && cfMap.get("cf_mobile") != null)
+	{
+		deskMobile = cfMap.get("cf_mobile").toString().trim();
+	}
+	if(cfMap.containsKey("cf_employee_id") && cfMap.get("cf_employee_id") != null)
+	{
+		deskEmpId = ifnull(cfMap.get("cf_employee_id"),"0").toLong();
+	}
+	if(cfMap.containsKey("cf_first_name"))
+	{
+		firstName = ifnull(cfMap.get("cf_first_name"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_last_name"))
+	{
+		lastName = ifnull(cfMap.get("cf_last_name"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_email_id"))
+	{
+		emailId = ifnull(cfMap.get("cf_email_id"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_department_zpeople_id"))
+	{
+		departmentId = ifnull(cfMap.get("cf_department_zpeople_id"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_location_zpeople_id"))
+	{
+		locationName = ifnull(cfMap.get("cf_location_zpeople_id"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_title_id"))
+	{
+		titleId = ifnull(cfMap.get("cf_title_id"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_date_of_joining"))
+	{
+		dateofjoining = ifnull(cfMap.get("cf_date_of_joining"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_employee_type"))
+	{
+		employeeType = ifnull(cfMap.get("cf_employee_type"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_employee_classifications"))
+	{
+		employeeClassifications = ifnull(cfMap.get("cf_employee_classifications"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_experience"))
+	{
+		experience = ifnull(cfMap.get("cf_experience"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_entity_id"))
+	{
+		entityId = cfMap.get("cf_entity_id").toString().trim();
+	}
+	if(cfMap.containsKey("cf_birth_date"))
+	{
+		birthdate = ifnull(cfMap.get("cf_birth_date"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_marital_status"))
+	{
+		maritalStatus = ifnull(cfMap.get("cf_marital_status"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_accommodation_eligibility"))
+	{
+		accommodationEligibility = ifnull(cfMap.get("cf_accommodation_eligibility"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_transportation_eligibility"))
+	{
+		transportationEligibility = ifnull(cfMap.get("cf_transportation_eligibility"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_telecom_eligibility"))
+	{
+		telecomEligibility = ifnull(cfMap.get("cf_telecom_eligibility"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_gender"))
+	{
+		gender = ifnull(cfMap.get("cf_gender"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_source_of_hire"))
+	{
+		sourceofhire = ifnull(cfMap.get("cf_source_of_hire"),"").toString().trim();
+	}
+	if(cfMap.containsKey("cf_reporting_to_zpeople_id"))
+	{
+		reportingto = ifnull(cfMap.get("cf_reporting_to_zpeople_id"),"").toString().trim();
+	}
+}
+info "Employee ID in Desk: " + deskEmpId;
+info "Resolved Mobile: " + ifnull(deskMobile,"Not found");
+// --------------------------------------------------
+// SPLIT MOBILE NUMBER
+// --------------------------------------------------
+countryCode = "";
+localNumber = "";
+combinedNumber = "";
+if(deskMobile != "")
+{
+	if(deskMobile.startsWith("+"))
+	{
+		countryCode = "00" + deskMobile.subString(1,4);
+		localNumber = deskMobile.subString(4,deskMobile.length());
+	}
+	else if(deskMobile.startsWith("00"))
+	{
+		countryCode = deskMobile.subString(0,5);
+		localNumber = deskMobile.subString(5,deskMobile.length());
+	}
+	else
+	{
+		localNumber = deskMobile;
+	}
+	combinedNumber = countryCode + localNumber;
+}
+// --------------------------------------------------
+// DATE FORMAT CONVERSION (dd-MMM-yyyy)
+// --------------------------------------------------
+formattedDOB = "";
+formattedDOJ = "";
+if(birthdate != "")
+{
+	try 
+	{
+		dobDate = birthdate.toDate("yyyy-MM-dd");
+		formattedDOB = dobDate.toString("dd-MMM-yyyy");
+	}
+	catch (e)
+	{
+		info "Invalid Birth Date format: " + birthdate;
+	}
+}
+if(dateofjoining != "")
+{
+	try 
+	{
+		dojDate = dateofjoining.toDate("yyyy-MM-dd");
+		formattedDOJ = dojDate.toString("dd-MMM-yyyy");
+	}
+	catch (e)
+	{
+		info "Invalid Date of Joining format: " + dateofjoining;
+	}
+}
+// --------------------------------------------------
+// SMALL DELAY – PEOPLE INDEXING SAFETY
+// --------------------------------------------------
+invokeurl
+[
+	url :"https://postman-echo.com/delay/5"
+	type :GET
+]
+// --------------------------------------------------
+// FETCH LAST EMPLOYEE FROM ZOHO PEOPLE
+// --------------------------------------------------
+inputMap = Map();
+inputMap.put("slIndex","1");
+inputMap.put("limit","1");
+empResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/employee/getRecords"
+	type :GET
+	parameters:inputMap
+	connection:"connectionlinkname"
+];
+lastPeopleEmpId = 0;
+if(empResp.containsKey("response") && empResp.get("response").containsKey("result"))
+{
+	empList = empResp.get("response").get("result");
+	if(empList.size() > 0)
+	{
+		empRecord = empList.get(0).values().get(0).get(0);
+		lastPeopleEmpId = ifnull(empRecord.get("EmployeeID"),"0").toLong();
+	}
+}
+info "Last Employee ID in People: " + lastPeopleEmpId;
+// --------------------------------------------------
+// CORRECT EMPLOYEE ID – LAST EMPLOYEE PRIORITY
+// --------------------------------------------------
+correctedEmpId = lastPeopleEmpId + 1;
+info "Corrected Employee ID: " + correctedEmpId;
+// --------------------------------------------------
+// UPDATE DESK WITH CORRECTED EMPLOYEE ID
+// --------------------------------------------------
+updateBody = Map();
+updateCF = Map();
+updateCF.put("cf_employee_id",correctedEmpId);
+updateBody.put("cf",updateCF);
+invokeurl
+[
+	url :"https://desk.zoho.com/api/v1/tickets/" + ticketId
+	type :PATCH
+	body:updateBody.toString()
+	headers:{"Content-Type":"application/json"}
+	connection:"connectionlinkname"
+]
+// --------------------------------------------------
+// CREATE EMPLOYEE IN ZOHO PEOPLE
+// --------------------------------------------------
+employeeData = Map();
+employeeData.put("EmployeeID",correctedEmpId.toString());
+employeeData.put("FirstName",firstName);
+employeeData.put("LastName",lastName);
+employeeData.put("EmailID",emailId);
+employeeData.put("Department",departmentId);
+employeeData.put("LocationName",locationName);
+employeeData.put("Designation",titleId);
+employeeData.put("Employee_type",employeeType);
+employeeData.put("Employee_Classifications",employeeClassifications);
+employeeData.put("Experience",experience);
+employeeData.put("Entity",entityId);
+employeeData.put("Marital_status",maritalStatus);
+employeeData.put("Gender",gender);
+employeeData.put("Accommodation_Eligibility",accommodationEligibility);
+employeeData.put("Transportation_Eligibility",transportationEligibility);
+employeeData.put("Telecom_Eligibility",telecomEligibility);
+employeeData.put("Mobile",combinedNumber);
+employeeData.put("Source_of_hire",sourceofhire);
+employeeData.put("Reporting_To",reportingto);
+employeeData.put("ZDesk_EmployeeID_Picklist","Not Updated");
+employeeData.put("ZDesk_ReportingTo_Picklist","Not Updated");
+if(formattedDOJ != "")
+{
+	employeeData.put("Dateofjoining",formattedDOJ);
+}
+if(formattedDOB != "")
+{
+	employeeData.put("Date_of_birth",formattedDOB);
+}
+peopleInput = Map();
+peopleInput.put("inputData",employeeData);
+peopleInput.put("isNonUser",true);
+peopleResp = invokeurl
+[
+	url :"https://people.zoho.com/people/api/forms/json/employee/insertRecord"
+	type :POST
+	parameters:peopleInput
+	connection:"connectionlinkname"
+];
+info "Zoho People Create Response: " + peopleResp.toString();
+info "=== End SplitMobileSyncAndCreateEmployee ===";
